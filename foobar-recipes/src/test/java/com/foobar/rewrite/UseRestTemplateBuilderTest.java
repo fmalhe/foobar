@@ -1,0 +1,258 @@
+package com.foobar.rewrite;
+
+import org.junit.jupiter.api.Test;
+import org.openrewrite.java.JavaParser;
+import org.openrewrite.test.RecipeSpec;
+import org.openrewrite.test.RewriteTest;
+
+import static org.openrewrite.java.Assertions.java;
+
+class UseRestTemplateBuilderTest implements RewriteTest {
+
+    @Override
+    public void defaults(RecipeSpec spec) {
+        spec.recipe(new UseRestTemplateBuilder())
+                .parser(JavaParser.fromJavaVersion().classpath(JavaParser.runtimeClasspath()));
+    }
+
+    @Test
+    void replacesFieldInitializerAndCreatesConstructor() {
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Component
+                        public class SimpleWalletClient {
+                            private final RestTemplate restTemplate = new RestTemplate();
+
+                            public String ping() {
+                                return restTemplate.getForObject("/health", String.class);
+                            }
+                        }
+                        """,
+                        """
+                        import org.springframework.boot.web.client.RestTemplateBuilder;
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Component
+                        public class SimpleWalletClient {
+                            private final RestTemplate restTemplate;
+
+                            public SimpleWalletClient(RestTemplateBuilder restTemplateBuilder) {
+                                this.restTemplate = restTemplateBuilder.build();
+                            }
+
+                            public String ping() {
+                                return restTemplate.getForObject("/health", String.class);
+                            }
+                        }
+                        """
+                )
+        );
+    }
+
+    @Test
+    void preservesExistingConstructorParameterAnnotations() {
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.beans.factory.annotation.Value;
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Component
+                        public class WalletAccountClient {
+                            private final RestTemplate restTemplate = new RestTemplate();
+                            private final String baseUrl;
+
+                            public WalletAccountClient(@Value("${wallet.api.base-url}") String baseUrl) {
+                                this.baseUrl = baseUrl;
+                            }
+                        }
+                        """,
+                        """
+                        import org.springframework.beans.factory.annotation.Value;
+                        import org.springframework.boot.web.client.RestTemplateBuilder;
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Component
+                        public class WalletAccountClient {
+                            private final RestTemplate restTemplate;
+                            private final String baseUrl;
+
+                            public WalletAccountClient(@Value("${wallet.api.base-url}") String baseUrl, RestTemplateBuilder restTemplateBuilder) {
+                                this.baseUrl = baseUrl;
+                                this.restTemplate = restTemplateBuilder.build();
+                            }
+                        }
+                        """
+                )
+        );
+    }
+
+    @Test
+    void replacesConstructorAssignment() {
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.stereotype.Service;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Service
+                        public class WalletCtorClient {
+                            private final RestTemplate restTemplate;
+                            private final String baseUrl;
+
+                            public WalletCtorClient(String baseUrl) {
+                                this.baseUrl = baseUrl;
+                                this.restTemplate = new RestTemplate();
+                            }
+                        }
+                        """,
+                        """
+                        import org.springframework.boot.web.client.RestTemplateBuilder;
+                        import org.springframework.stereotype.Service;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Service
+                        public class WalletCtorClient {
+                            private final RestTemplate restTemplate;
+                            private final String baseUrl;
+
+                            public WalletCtorClient(String baseUrl, RestTemplateBuilder restTemplateBuilder) {
+                                this.baseUrl = baseUrl;
+                                this.restTemplate = restTemplateBuilder.build();
+                            }
+                        }
+                        """
+                )
+        );
+    }
+
+    @Test
+    void injectsBuilderIntoBeanFactoryMethod() {
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.context.annotation.Bean;
+                        import org.springframework.context.annotation.Configuration;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Configuration
+                        public class RestConfig {
+                            @Bean
+                            public RestTemplate walletRestTemplate() {
+                                return new RestTemplate();
+                            }
+                        }
+                        """,
+                        """
+                        import org.springframework.boot.web.client.RestTemplateBuilder;
+                        import org.springframework.context.annotation.Bean;
+                        import org.springframework.context.annotation.Configuration;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Configuration
+                        public class RestConfig {
+                            @Bean
+                            public RestTemplate walletRestTemplate(RestTemplateBuilder restTemplateBuilder) {
+                                return restTemplateBuilder.build();
+                            }
+                        }
+                        """
+                )
+        );
+    }
+
+    @Test
+    void leavesAlreadyCompliantBuilderUsageUntouched() {
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.boot.web.client.RestTemplateBuilder;
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Component
+                        public class CompliantClient {
+                            private final RestTemplate restTemplate;
+
+                            public CompliantClient(RestTemplateBuilder restTemplateBuilder) {
+                                this.restTemplate = restTemplateBuilder.build();
+                            }
+                        }
+                        """
+                )
+        );
+    }
+
+    @Test
+    void flagsCustomConstructorAndNonSpringClassAndIsIdempotentOnReparse() {
+        String expectedCustom = """
+                import org.springframework.http.client.SimpleClientHttpRequestFactory;
+                import org.springframework.stereotype.Component;
+                import org.springframework.web.client.RestTemplate;
+
+                @Component
+                public class WalletWebhookClient {
+                    private final RestTemplate restTemplate;
+
+                    public WalletWebhookClient() {
+                        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+                        this.restTemplate = /*~~(REVIEW[RestTemplate]: Custom RestTemplate(...) constructor bypasses Spring Boot instrumentation; migrate manually using RestTemplateBuilder)~~>*/new RestTemplate(factory);
+                    }
+                }
+                """;
+
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.http.client.SimpleClientHttpRequestFactory;
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Component
+                        public class WalletWebhookClient {
+                            private final RestTemplate restTemplate;
+
+                            public WalletWebhookClient() {
+                                SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+                                this.restTemplate = new RestTemplate(factory);
+                            }
+                        }
+                        """,
+                        expectedCustom
+                )
+        );
+
+        // Re-parse marked output from text to simulate a second `mvn rewrite:run`
+        rewriteRun(java(expectedCustom));
+
+        String expectedNonSpring = """
+                import org.springframework.web.client.RestTemplate;
+
+                public class NonSpringHelper {
+                    private final RestTemplate restTemplate = /*~~(REVIEW[RestTemplate]: Direct new RestTemplate() bypasses Spring Boot Micrometer instrumentation; inject RestTemplateBuilder manually)~~>*/new RestTemplate();
+                }
+                """;
+
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.web.client.RestTemplate;
+
+                        public class NonSpringHelper {
+                            private final RestTemplate restTemplate = new RestTemplate();
+                        }
+                        """,
+                        expectedNonSpring
+                )
+        );
+
+        rewriteRun(java(expectedNonSpring));
+    }
+}

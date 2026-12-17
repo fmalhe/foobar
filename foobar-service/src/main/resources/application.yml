@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: foobar-wallet-service
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,metrics
+  metrics:
+    tags:
+      application: foobar-wallet-service
+
+wallet:
+  api:
+    base-url: http://localhost:9099

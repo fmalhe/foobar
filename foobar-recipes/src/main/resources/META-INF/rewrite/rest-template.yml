@@ -1,0 +1,12 @@
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.foobar.rewrite.StandardizeRestTemplate
+displayName: Standardize RestTemplate creation and URI templates
+description: >-
+  Replaces direct RestTemplate instantiation with injected RestTemplateBuilder and
+  converts safe dynamic URL concatenation, String.format(), .formatted(), and simple
+  UriComponentsBuilder chains into low-cardinality URI templates, while flagging unsafe
+  patterns for manual review.
+recipeList:
+  - com.foobar.rewrite.UseRestTemplateBuilder
+  - com.foobar.rewrite.UseRestTemplateUriTemplate
