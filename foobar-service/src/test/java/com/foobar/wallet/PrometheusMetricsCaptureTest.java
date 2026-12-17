@@ -57,22 +57,43 @@ class PrometheusMetricsCaptureTest {
     }
 
     @Test
-    void capturesAfterOpenRewritePrometheusHttpClientMetrics() throws Exception {
+    void capturesFullMigrationMetricsAndProvesBoundedCardinality() throws Exception {
+        // Batch 1: 5 wallets x 14 endpoints = 70 outbound HTTP requests
         workloadService.runWorkload(1, 5);
         assertThat(wireMock.getAllServeEvents()).hasSize(70);
 
-        List<String> lines = scrapeHttpClientRequestCountLines();
-        long recordedCalls = sumCounts(lines);
-        long noneUriSeries = lines.stream().filter(l -> l.contains("uri=\"none\"")).count();
+        List<String> batch1Lines = scrapeHttpClientRequestCountLines();
+        long batch1RecordedCalls = sumCounts(batch1Lines);
+        long batch1NoneUriSeries = batch1Lines.stream().filter(l -> l.contains("uri=\"none\"")).count();
 
-        writeSnapshot(lines, 70, recordedCalls, noneUriSeries);
+        writeSnapshot(batch1Lines, 70, batch1RecordedCalls, batch1NoneUriSeries);
 
-        // Stage 2: WalletAccountClient (20 calls) is now instrumented and safe patterns use URI templates.
-        // Only WalletWebhookClient (5 calls, flagged new RestTemplate(factory)) remains uninstrumented (65/70),
-        // and only flagged WalletLegacyAuditClient methods retain uri="none" (1) and raw %06d IDs (5).
-        assertThat(recordedCalls).isEqualTo(65L);
-        assertThat(lines).hasSize(17);
-        assertThat(noneUriSeries).isEqualTo(1L);
+        assertThat(batch1RecordedCalls).isEqualTo(70L);
+        assertThat(batch1Lines).hasSize(15);
+        assertThat(batch1NoneUriSeries).isEqualTo(0L);
+        for (String line : batch1Lines) {
+            assertThat(line)
+                    .doesNotContain("w-10")
+                    .doesNotContain("tr-20")
+                    .doesNotContain("h-30")
+                    .doesNotContain("ben-40")
+                    .doesNotContain("0000")
+                    .doesNotContain("Q4 summary")
+                    .doesNotContain("mobile app");
+        }
+
+        // Batch 2: 5 brand-new wallets (w-106..w-110), +70 outbound requests (140 total)
+        // Cardinality must stay O(1) at 15 distinct series (0 new series added).
+        workloadService.runWorkload(6, 5);
+        assertThat(wireMock.getAllServeEvents()).hasSize(140);
+
+        List<String> batch2Lines = scrapeHttpClientRequestCountLines();
+        long batch2RecordedCalls = sumCounts(batch2Lines);
+        long batch2NoneUriSeries = batch2Lines.stream().filter(l -> l.contains("uri=\"none\"")).count();
+
+        assertThat(batch2RecordedCalls).isEqualTo(140L);
+        assertThat(batch2Lines).hasSize(15);
+        assertThat(batch2NoneUriSeries).isEqualTo(0L);
     }
 
     private List<String> scrapeHttpClientRequestCountLines() throws IOException, InterruptedException {
