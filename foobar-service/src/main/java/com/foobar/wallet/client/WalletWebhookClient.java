@@ -19,15 +19,15 @@ public class WalletWebhookClient {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(3));
         factory.setReadTimeout(Duration.ofSeconds(5));
-        this.restTemplate = new RestTemplate(factory);
+        this.restTemplate = /*~~(REVIEW[RestTemplate]: Custom RestTemplate(...) constructor bypasses Spring Boot instrumentation; migrate manually using RestTemplateBuilder)~~>*/new RestTemplate(factory);
         this.baseUrl = baseUrl;
     }
 
     public WebhookRegistration registerWebhook(String walletId, WebhookRequest request) {
         return restTemplate.postForObject(
-                baseUrl + "/api/v1/wallets/" + walletId + "/webhooks",
+                baseUrl + "/api/v1/wallets/{walletId}/webhooks",
                 request,
-                WebhookRegistration.class
+                WebhookRegistration.class, walletId
         );
     }
 }

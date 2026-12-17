@@ -25,24 +25,24 @@ public class WalletTransferClient {
 
     public TransferReceipt getTransfer(String walletId, String transferId) {
         return restTemplate.getForObject(
-                String.format("%s/api/v1/wallets/%s/transfers/%s", baseUrl, walletId, transferId),
-                TransferReceipt.class
+                baseUrl + "/api/v1/wallets/{walletId}/transfers/{transferId}",
+                TransferReceipt.class, walletId, transferId
         );
     }
 
     public void updateTransferNote(String walletId, String transferId, String channel, NoteRequest request) {
         restTemplate.put(
-                "%s/api/v1/wallets/%s/transfers/%s/note?channel=%s".formatted(baseUrl, walletId, transferId, channel),
-                request
+                baseUrl + "/api/v1/wallets/{walletId}/transfers/{transferId}/note?channel={channel}",
+                request, walletId, transferId, channel
         );
     }
 
     public TransferReceipt executePayout(String walletId, String beneficiaryId, String priority, PayoutRequest request) {
         return restTemplate.exchange(
-                String.format("%s/api/v1/wallets/%s/beneficiaries/%s/payouts?priority=%s", baseUrl, walletId, beneficiaryId, priority),
+                baseUrl + "/api/v1/wallets/{walletId}/beneficiaries/{beneficiaryId}/payouts?priority={priority}",
                 HttpMethod.POST,
                 new HttpEntity<>(request),
-                TransferReceipt.class
+                TransferReceipt.class, walletId, beneficiaryId, priority
         ).getBody();
     }
 }

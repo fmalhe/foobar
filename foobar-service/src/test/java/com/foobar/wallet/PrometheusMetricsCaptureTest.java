@@ -57,7 +57,7 @@ class PrometheusMetricsCaptureTest {
     }
 
     @Test
-    void capturesBaselinePrometheusHttpClientMetrics() throws Exception {
+    void capturesAfterOpenRewritePrometheusHttpClientMetrics() throws Exception {
         workloadService.runWorkload(1, 5);
         assertThat(wireMock.getAllServeEvents()).hasSize(70);
 
@@ -67,9 +67,11 @@ class PrometheusMetricsCaptureTest {
 
         writeSnapshot(lines, 70, recordedCalls, noneUriSeries);
 
-        // Baseline: WalletAccountClient (20 calls) and WalletWebhookClient (5 calls) are uninstrumented -> 45/70 recorded
-        assertThat(recordedCalls).isEqualTo(45L);
-        assertThat(lines).hasSize(33);
+        // Stage 2: WalletAccountClient (20 calls) is now instrumented and safe patterns use URI templates.
+        // Only WalletWebhookClient (5 calls, flagged new RestTemplate(factory)) remains uninstrumented (65/70),
+        // and only flagged WalletLegacyAuditClient methods retain uri="none" (1) and raw %06d IDs (5).
+        assertThat(recordedCalls).isEqualTo(65L);
+        assertThat(lines).hasSize(17);
         assertThat(noneUriSeries).isEqualTo(1L);
     }
 

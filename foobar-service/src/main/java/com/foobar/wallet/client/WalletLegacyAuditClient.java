@@ -33,11 +33,11 @@ public class WalletLegacyAuditClient {
             builder.queryParam("status", status);
         }
         URI uri = builder.buildAndExpand(walletId).encode().toUri();
-        return restTemplate.exchange(uri, HttpMethod.GET, HttpEntity.EMPTY, AuditSearchResult.class).getBody();
+        return /*~~(REVIEW[RestTemplate]: Pre-built URI/RequestEntity bypasses RestTemplate URI template metrics (recorded as uri="none"); migrate manually to a String URI template)~~>*/restTemplate.exchange(uri, HttpMethod.GET, HttpEntity.EMPTY, AuditSearchResult.class).getBody();
     }
 
     public ExternalAuditRef getExternalReference(String walletId, int sequenceNumber) {
-        return restTemplate.getForObject(
+        return /*~~(REVIEW[RestTemplate]: Unsupported format specifier (%06d) in URL; migrate manually)~~>*/restTemplate.getForObject(
                 String.format("%s/api/v1/wallets/%s/audit/%06d", baseUrl, walletId, sequenceNumber),
                 ExternalAuditRef.class
         );

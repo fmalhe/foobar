@@ -7,7 +7,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
-import org.springframework.web.util.UriComponentsBuilder;
 
 @Component
 public class WalletStatementClient {
@@ -23,17 +22,10 @@ public class WalletStatementClient {
     }
 
     public StatementSummary getMonthlyStatement(String walletId, String month, String label) {
-        String url = UriComponentsBuilder.fromUriString(baseUrl)
-                .path("/api/v1/wallets/{walletId}/statements")
-                .queryParam("month", month)
-                .queryParam("label", label)
-                .buildAndExpand(walletId)
-                .toUriString();
-        return restTemplate.getForObject(url, StatementSummary.class);
+        return restTemplate.getForObject(baseUrl + "/api/v1/wallets/{walletId}/statements?month={month}&label={label}", StatementSummary.class, walletId, month, label);
     }
 
     public ExportResponse exportStatement(String walletId, String format, ExportRequest request) {
-        String url = baseUrl + "/api/v1/wallets/" + walletId + "/statements/export?format=" + format;
-        return restTemplate.postForEntity(url, request, ExportResponse.class).getBody();
+        return restTemplate.postForEntity(baseUrl + "/api/v1/wallets/{walletId}/statements/export?format={format}", request, ExportResponse.class, walletId, format).getBody();
     }
 }
