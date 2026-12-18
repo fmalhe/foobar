@@ -399,4 +399,262 @@ class UseRestTemplateUriTemplateTest implements RewriteTest {
         // Verify on-disk re-parse idempotency
         rewriteRun(java(expected));
     }
+
+    @Test
+    void coversOverloadMatrixForExecuteExchangeAndRequestEntity() {
+        String expected = """
+                import org.springframework.core.ParameterizedTypeReference;
+                import org.springframework.http.HttpEntity;
+                import org.springframework.http.HttpMethod;
+                import org.springframework.http.RequestEntity;
+                import org.springframework.web.client.RestTemplate;
+
+                import java.net.URI;
+                import java.util.List;
+
+                public class OverloadMatrixClient {
+                    private final RestTemplate restTemplate;
+                    private final String baseUrl;
+
+                    public OverloadMatrixClient(RestTemplate restTemplate, String baseUrl) {
+                        this.restTemplate = restTemplate;
+                        this.baseUrl = baseUrl;
+                    }
+
+                    public String executeCall(String walletId) {
+                        return restTemplate.execute(
+                                baseUrl + "/api/v1/wallets/{walletId}/execute",
+                                HttpMethod.POST,
+                                req -> {},
+                                res -> "ok", walletId
+                        );
+                    }
+
+                    public List<String> exchangeParameterized(String walletId) {
+                        return restTemplate.exchange(
+                                baseUrl + "/api/v1/wallets/{walletId}/items",
+                                HttpMethod.GET,
+                                HttpEntity.EMPTY,
+                                new ParameterizedTypeReference<List<String>>() {}, walletId
+                        ).getBody();
+                    }
+
+                    public String exchangeRequestEntity(String walletId) {
+                        RequestEntity<Void> req = RequestEntity.get(URI.create(baseUrl + "/api/v1/wallets/" + walletId)).build();
+                        return /*~~(REVIEW[RestTemplate]: Pre-built URI/RequestEntity bypasses RestTemplate URI template metrics (recorded as uri="none"); migrate manually to a String URI template)~~>*/restTemplate.exchange(req, String.class).getBody();
+                    }
+
+                    public URI postLocation(String walletId, Object body) {
+                        return restTemplate.postForLocation(baseUrl + "/api/v1/wallets/{walletId}/events", body, walletId);
+                    }
+
+                    public Object headHeaders(String walletId) {
+                        return restTemplate.headForHeaders(baseUrl + "/api/v1/wallets/{walletId}", walletId);
+                    }
+
+                    public Object optionsAllow(String walletId) {
+                        return restTemplate.optionsForAllow(baseUrl + "/api/v1/wallets/{walletId}", walletId);
+                    }
+
+                    public String patchObject(String walletId, Object body) {
+                        return restTemplate.patchForObject(baseUrl + "/api/v1/wallets/{walletId}", body, String.class, walletId);
+                    }
+                }
+                """;
+
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.core.ParameterizedTypeReference;
+                        import org.springframework.http.HttpEntity;
+                        import org.springframework.http.HttpMethod;
+                        import org.springframework.http.RequestEntity;
+                        import org.springframework.web.client.RestTemplate;
+
+                        import java.net.URI;
+                        import java.util.List;
+
+                        public class OverloadMatrixClient {
+                            private final RestTemplate restTemplate;
+                            private final String baseUrl;
+
+                            public OverloadMatrixClient(RestTemplate restTemplate, String baseUrl) {
+                                this.restTemplate = restTemplate;
+                                this.baseUrl = baseUrl;
+                            }
+
+                            public String executeCall(String walletId) {
+                                return restTemplate.execute(
+                                        baseUrl + "/api/v1/wallets/" + walletId + "/execute",
+                                        HttpMethod.POST,
+                                        req -> {},
+                                        res -> "ok"
+                                );
+                            }
+
+                            public List<String> exchangeParameterized(String walletId) {
+                                return restTemplate.exchange(
+                                        baseUrl + "/api/v1/wallets/" + walletId + "/items",
+                                        HttpMethod.GET,
+                                        HttpEntity.EMPTY,
+                                        new ParameterizedTypeReference<List<String>>() {}
+                                ).getBody();
+                            }
+
+                            public String exchangeRequestEntity(String walletId) {
+                                RequestEntity<Void> req = RequestEntity.get(URI.create(baseUrl + "/api/v1/wallets/" + walletId)).build();
+                                return restTemplate.exchange(req, String.class).getBody();
+                            }
+
+                            public URI postLocation(String walletId, Object body) {
+                                return restTemplate.postForLocation(baseUrl + "/api/v1/wallets/" + walletId + "/events", body);
+                            }
+
+                            public Object headHeaders(String walletId) {
+                                return restTemplate.headForHeaders(baseUrl + "/api/v1/wallets/" + walletId);
+                            }
+
+                            public Object optionsAllow(String walletId) {
+                                return restTemplate.optionsForAllow(baseUrl + "/api/v1/wallets/" + walletId);
+                            }
+
+                            public String patchObject(String walletId, Object body) {
+                                return restTemplate.patchForObject(baseUrl + "/api/v1/wallets/" + walletId, body, String.class);
+                            }
+                        }
+                        """,
+                        expected
+                )
+        );
+
+        rewriteRun(java(expected));
+    }
+
+    @Test
+    void coversEdgeCasesForRepeatedQueryKeysNestedParensExternalFieldAndUnsafeFragmentsOrCollections() {
+        String expected = """
+                import org.springframework.web.client.RestTemplate;
+                import org.springframework.web.util.UriComponentsBuilder;
+
+                import java.util.List;
+
+                public class EdgeCaseClient {
+                    private final RestTemplate restTemplate;
+                    private final String baseUrl;
+                    private final String defaultWalletId;
+
+                    public EdgeCaseClient(RestTemplate restTemplate, String baseUrl, String defaultWalletId) {
+                        this.restTemplate = restTemplate;
+                        this.baseUrl = baseUrl;
+                        this.defaultWalletId = defaultWalletId;
+                    }
+
+                    public String nestedParens(String walletId) {
+                        return restTemplate.getForObject(baseUrl + "/api/v1/wallets/{walletId}/balance", String.class, walletId);
+                    }
+
+                    public String repeatedQueryKeys(String walletId, String tag1, String tag2) {
+                        return restTemplate.getForObject(
+                                baseUrl + "/api/v1/wallets/{walletId}/tx?tag={tag}&tag={tag2}",
+                                String.class, walletId, tag1, tag2
+                        );
+                    }
+
+                    public String externalField( ) {
+                        return restTemplate.getForObject(
+                                this.baseUrl + "/api/v1/wallets/{defaultWalletId}/balance",
+                                String.class, this.defaultWalletId
+                        );
+                    }
+
+                    public String withFragment(String walletId) {
+                        return /*~~(REVIEW[RestTemplate]: UriComponentsBuilder uses encode()/conditional/unsupported operations; migrate manually)~~>*/restTemplate.getForObject(
+                                UriComponentsBuilder.fromUriString(baseUrl)
+                                        .path("/api/v1/wallets/{walletId}")
+                                        .fragment("section")
+                                        .buildAndExpand(walletId)
+                                        .toUriString(),
+                                String.class
+                        );
+                    }
+
+                    public String withCollectionQueryParam(String walletId, List<String> tags) {
+                        return /*~~(REVIEW[RestTemplate]: UriComponentsBuilder queryParam uses Collection/array/encoder; migrate manually)~~>*/restTemplate.getForObject(
+                                UriComponentsBuilder.fromUriString(baseUrl)
+                                        .path("/api/v1/wallets/{walletId}")
+                                        .queryParam("tag", tags)
+                                        .buildAndExpand(walletId)
+                                        .toUriString(),
+                                String.class
+                        );
+                    }
+                }
+                """;
+
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.web.client.RestTemplate;
+                        import org.springframework.web.util.UriComponentsBuilder;
+
+                        import java.util.List;
+
+                        public class EdgeCaseClient {
+                            private final RestTemplate restTemplate;
+                            private final String baseUrl;
+                            private final String defaultWalletId;
+
+                            public EdgeCaseClient(RestTemplate restTemplate, String baseUrl, String defaultWalletId) {
+                                this.restTemplate = restTemplate;
+                                this.baseUrl = baseUrl;
+                                this.defaultWalletId = defaultWalletId;
+                            }
+
+                            public String nestedParens(String walletId) {
+                                return restTemplate.getForObject(((baseUrl) + "/api/v1/wallets/" + (walletId) + "/balance"), String.class);
+                            }
+
+                            public String repeatedQueryKeys(String walletId, String tag1, String tag2) {
+                                return restTemplate.getForObject(
+                                        baseUrl + "/api/v1/wallets/" + walletId + "/tx?tag=" + tag1 + "&tag=" + tag2,
+                                        String.class
+                                );
+                            }
+
+                            public String externalField( ) {
+                                return restTemplate.getForObject(
+                                        this.baseUrl + "/api/v1/wallets/" + this.defaultWalletId + "/balance",
+                                        String.class
+                                );
+                            }
+
+                            public String withFragment(String walletId) {
+                                return restTemplate.getForObject(
+                                        UriComponentsBuilder.fromUriString(baseUrl)
+                                                .path("/api/v1/wallets/{walletId}")
+                                                .fragment("section")
+                                                .buildAndExpand(walletId)
+                                                .toUriString(),
+                                        String.class
+                                );
+                            }
+
+                            public String withCollectionQueryParam(String walletId, List<String> tags) {
+                                return restTemplate.getForObject(
+                                        UriComponentsBuilder.fromUriString(baseUrl)
+                                                .path("/api/v1/wallets/{walletId}")
+                                                .queryParam("tag", tags)
+                                                .buildAndExpand(walletId)
+                                                .toUriString(),
+                                        String.class
+                                );
+                            }
+                        }
+                        """,
+                        expected
+                )
+        );
+
+        rewriteRun(java(expected));
+    }
 }

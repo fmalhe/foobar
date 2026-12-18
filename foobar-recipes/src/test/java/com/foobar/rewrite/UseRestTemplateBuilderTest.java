@@ -255,4 +255,89 @@ class UseRestTemplateBuilderTest implements RewriteTest {
 
         rewriteRun(java(expectedNonSpring));
     }
+
+    @Test
+    void flagsMultipleConstructorsAndMutatedRestTemplateFields() {
+        String expectedMultiCtor = """
+                import org.springframework.stereotype.Component;
+                import org.springframework.web.client.RestTemplate;
+
+                @Component
+                public class MultiCtorClient {
+                    private final RestTemplate restTemplate = /*~~(REVIEW[RestTemplate]: Direct new RestTemplate() bypasses Spring Boot Micrometer instrumentation; inject RestTemplateBuilder manually)~~>*/new RestTemplate();
+                    private final String baseUrl;
+
+                    public MultiCtorClient() {
+                        this("http://localhost:8080");
+                    }
+
+                    public MultiCtorClient(String baseUrl) {
+                        this.baseUrl = baseUrl;
+                    }
+                }
+                """;
+
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Component
+                        public class MultiCtorClient {
+                            private final RestTemplate restTemplate = new RestTemplate();
+                            private final String baseUrl;
+
+                            public MultiCtorClient() {
+                                this("http://localhost:8080");
+                            }
+
+                            public MultiCtorClient(String baseUrl) {
+                                this.baseUrl = baseUrl;
+                            }
+                        }
+                        """,
+                        expectedMultiCtor
+                )
+        );
+        rewriteRun(java(expectedMultiCtor));
+
+        String expectedMutated = """
+                import org.springframework.stereotype.Component;
+                import org.springframework.web.client.DefaultResponseErrorHandler;
+                import org.springframework.web.client.RestTemplate;
+
+                @Component
+                public class MutatedClient {
+                    private final RestTemplate restTemplate;
+
+                    public MutatedClient() {
+                        this.restTemplate = /*~~(REVIEW[RestTemplate]: Direct new RestTemplate() bypasses Spring Boot Micrometer instrumentation; inject RestTemplateBuilder manually)~~>*/new RestTemplate();
+                        this.restTemplate.setErrorHandler(new DefaultResponseErrorHandler());
+                    }
+                }
+                """;
+
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.DefaultResponseErrorHandler;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Component
+                        public class MutatedClient {
+                            private final RestTemplate restTemplate;
+
+                            public MutatedClient() {
+                                this.restTemplate = new RestTemplate();
+                                this.restTemplate.setErrorHandler(new DefaultResponseErrorHandler());
+                            }
+                        }
+                        """,
+                        expectedMutated
+                )
+        );
+        rewriteRun(java(expectedMutated));
+    }
 }
