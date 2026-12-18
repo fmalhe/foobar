@@ -69,6 +69,23 @@ final class ReviewMarkers {
                 child = outerMi;
                 continue;
             }
+            if (ancestorJ instanceof J.Binary bin
+                    && bin.getLeft().getId().equals(child.getId())) {
+                if (hasSearchResultMarker(bin) || hasReviewComment(bin.getPrefix())) {
+                    return true;
+                }
+                child = bin;
+                continue;
+            }
+            if (ancestorJ instanceof J.Parentheses<?> parens
+                    && parens.getTree() instanceof J inner
+                    && inner.getId().equals(child.getId())) {
+                if (hasSearchResultMarker(parens) || hasReviewComment(parens.getPrefix())) {
+                    return true;
+                }
+                child = parens;
+                continue;
+            }
             if (ancestorJ instanceof J.Assignment assign
                     && assign.getAssignment().getId().equals(child.getId())) {
                 if (hasReviewComment(assign.getPadding().getAssignment().getBefore())

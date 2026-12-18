@@ -340,4 +340,147 @@ class UseRestTemplateBuilderTest implements RewriteTest {
         );
         rewriteRun(java(expectedMutated));
     }
+
+    @Test
+    void coversCustomStereotypeBeanVariantsStaticFieldAndExistingBuilderParam() {
+        // 1. Reuses existing RestTemplateBuilder constructor parameter instead of adding a duplicate
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.boot.web.client.RestTemplateBuilder;
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Component
+                        public class DualClient {
+                            private final RestTemplate primary;
+                            private final RestTemplate secondary = new RestTemplate();
+
+                            public DualClient(RestTemplateBuilder builder) {
+                                this.primary = builder.build();
+                            }
+                        }
+                        """,
+                        """
+                        import org.springframework.boot.web.client.RestTemplateBuilder;
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Component
+                        public class DualClient {
+                            private final RestTemplate primary;
+                            private final RestTemplate secondary;
+
+                            public DualClient(RestTemplateBuilder builder) {
+                                this.primary = builder.build();
+                                this.secondary = builder.build();
+                            }
+                        }
+                        """
+                )
+        );
+
+        // 2. @Bean method with existing parameter preserves annotations and appends RestTemplateBuilder
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.beans.factory.annotation.Value;
+                        import org.springframework.context.annotation.Bean;
+                        import org.springframework.context.annotation.Configuration;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Configuration
+                        public class BeanVariantsConfig {
+                            @Bean
+                            public RestTemplate simpleBean(@Value("${wallet.api.base-url}") String baseUrl) {
+                                return new RestTemplate();
+                            }
+                        }
+                        """,
+                        """
+                        import org.springframework.beans.factory.annotation.Value;
+                        import org.springframework.boot.web.client.RestTemplateBuilder;
+                        import org.springframework.context.annotation.Bean;
+                        import org.springframework.context.annotation.Configuration;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Configuration
+                        public class BeanVariantsConfig {
+                            @Bean
+                            public RestTemplate simpleBean(@Value("${wallet.api.base-url}") String baseUrl, RestTemplateBuilder restTemplateBuilder) {
+                                return restTemplateBuilder.build();
+                            }
+                        }
+                        """
+                )
+        );
+
+        // 3. Conservatively flags custom stereotype, static field, and mutated @Bean local variable
+        String expectedFlagged = """
+                import java.lang.annotation.Retention;
+                import java.lang.annotation.RetentionPolicy;
+                import org.springframework.context.annotation.Bean;
+                import org.springframework.context.annotation.Configuration;
+                import org.springframework.stereotype.Component;
+                import org.springframework.web.client.RestTemplate;
+
+                @Retention(RetentionPolicy.RUNTIME)
+                @Component
+                @interface CustomWalletStereotype {}
+
+                @CustomWalletStereotype
+                class CustomStereotypeClient {
+                    private final RestTemplate restTemplate = /*~~(REVIEW[RestTemplate]: Direct new RestTemplate() bypasses Spring Boot Micrometer instrumentation; inject RestTemplateBuilder manually)~~>*/new RestTemplate();
+                }
+
+                @Configuration
+                class ConservativeCasesConfig {
+                    private static final RestTemplate SHARED = /*~~(REVIEW[RestTemplate]: Direct new RestTemplate() bypasses Spring Boot Micrometer instrumentation; inject RestTemplateBuilder manually)~~>*/new RestTemplate();
+
+                    @Bean
+                    public RestTemplate customizedBean() {
+                        RestTemplate rt = /*~~(REVIEW[RestTemplate]: Direct new RestTemplate() bypasses Spring Boot Micrometer instrumentation; inject RestTemplateBuilder manually)~~>*/new RestTemplate();
+                        rt.getInterceptors().add((req, body, exec) -> exec.execute(req, body));
+                        return rt;
+                    }
+                }
+                """;
+
+        rewriteRun(
+                java(
+                        """
+                        import java.lang.annotation.Retention;
+                        import java.lang.annotation.RetentionPolicy;
+                        import org.springframework.context.annotation.Bean;
+                        import org.springframework.context.annotation.Configuration;
+                        import org.springframework.stereotype.Component;
+                        import org.springframework.web.client.RestTemplate;
+
+                        @Retention(RetentionPolicy.RUNTIME)
+                        @Component
+                        @interface CustomWalletStereotype {}
+
+                        @CustomWalletStereotype
+                        class CustomStereotypeClient {
+                            private final RestTemplate restTemplate = new RestTemplate();
+                        }
+
+                        @Configuration
+                        class ConservativeCasesConfig {
+                            private static final RestTemplate SHARED = new RestTemplate();
+
+                            @Bean
+                            public RestTemplate customizedBean() {
+                                RestTemplate rt = new RestTemplate();
+                                rt.getInterceptors().add((req, body, exec) -> exec.execute(req, body));
+                                return rt;
+                            }
+                        }
+                        """,
+                        expectedFlagged
+                )
+        );
+
+        rewriteRun(java(expectedFlagged));
+    }
 }

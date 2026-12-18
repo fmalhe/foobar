@@ -657,4 +657,286 @@ class UseRestTemplateUriTemplateTest implements RewriteTest {
 
         rewriteRun(java(expected));
     }
+
+    @Test
+    void rewritesBaseUrlPlusFormatAndFromHttpUrl() {
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.web.client.RestTemplate;
+                        import org.springframework.web.util.UriComponentsBuilder;
+
+                        public class ExtendedAutoFixClient {
+                            private final RestTemplate restTemplate;
+                            private final String baseUrl;
+
+                            public ExtendedAutoFixClient(RestTemplate restTemplate, String baseUrl) {
+                                this.restTemplate = restTemplate;
+                                this.baseUrl = baseUrl;
+                            }
+
+                            public String basePlusFormatted(String walletId) {
+                                return restTemplate.getForObject(
+                                        baseUrl + "/api/v1/wallets/%s/balance".formatted(walletId),
+                                        String.class
+                                );
+                            }
+
+                            public String basePlusStringFormat(String walletId, String holdId) {
+                                return restTemplate.getForObject(
+                                        baseUrl + String.format("/api/v1/wallets/%s/holds/%s", walletId, holdId),
+                                        String.class
+                                );
+                            }
+
+                            @SuppressWarnings("deprecation")
+                            public String fromHttpUrlChain(String walletId, String currency) {
+                                String url = UriComponentsBuilder.fromHttpUrl(baseUrl)
+                                        .path("/api/v1/wallets/{walletId}")
+                                        .queryParam("currency", currency)
+                                        .buildAndExpand(walletId)
+                                        .toUriString();
+                                return restTemplate.getForObject(url, String.class);
+                            }
+                        }
+                        """,
+                        """
+                        import org.springframework.web.client.RestTemplate;
+
+                        public class ExtendedAutoFixClient {
+                            private final RestTemplate restTemplate;
+                            private final String baseUrl;
+
+                            public ExtendedAutoFixClient(RestTemplate restTemplate, String baseUrl) {
+                                this.restTemplate = restTemplate;
+                                this.baseUrl = baseUrl;
+                            }
+
+                            public String basePlusFormatted(String walletId) {
+                                return restTemplate.getForObject(
+                                        baseUrl + "/api/v1/wallets/{walletId}/balance",
+                                        String.class, walletId
+                                );
+                            }
+
+                            public String basePlusStringFormat(String walletId, String holdId) {
+                                return restTemplate.getForObject(
+                                        baseUrl + "/api/v1/wallets/{walletId}/holds/{holdId}",
+                                        String.class, walletId, holdId
+                                );
+                            }
+
+                            @SuppressWarnings("deprecation")
+                            public String fromHttpUrlChain(String walletId, String currency) {
+                                return restTemplate.getForObject(baseUrl + "/api/v1/wallets/{walletId}?currency={currency}", String.class, walletId, currency);
+                            }
+                        }
+                        """
+                )
+        );
+    }
+
+    @Test
+    void coversAdditionalUnsafeAndOverloadEdgeCases() {
+        String expected = """
+                import org.springframework.core.ParameterizedTypeReference;
+                import org.springframework.http.HttpMethod;
+                import org.springframework.http.RequestEntity;
+                import org.springframework.web.client.RestTemplate;
+                import org.springframework.web.util.UriComponentsBuilder;
+
+                import java.net.URI;
+                import java.util.List;
+                import java.util.Locale;
+                import java.util.Map;
+
+                public class AdditionalUnsafeClient {
+                    private final RestTemplate restTemplate;
+                    private final String baseUrl;
+
+                    public AdditionalUnsafeClient(RestTemplate restTemplate, String baseUrl) {
+                        this.restTemplate = restTemplate;
+                        this.baseUrl = baseUrl;
+                    }
+
+                    public String localeFormat(String walletId) {
+                        return /*~~(REVIEW[RestTemplate]: String.format(Locale, ...) or non-literal format pattern cannot be safely migrated; review manually)~~>*/restTemplate.getForObject(
+                                String.format(Locale.ROOT, "%s/api/v1/wallets/%s", baseUrl, walletId),
+                                String.class
+                        );
+                    }
+
+                    public String concatFragment(String walletId) {
+                        return /*~~(REVIEW[RestTemplate]: URL contains fragment ('#'); review manually)~~>*/restTemplate.getForObject(
+                                baseUrl + "/api/v1/wallets/" + walletId + "#top",
+                                String.class
+                        );
+                    }
+
+                    public String nullLiteral(String walletId) {
+                        return /*~~(REVIEW[RestTemplate]: Null literal in URL has different semantics in URI templates; review manually)~~>*/restTemplate.getForObject(
+                                baseUrl + "/api/v1/wallets/" + walletId + "?note=" + null,
+                                String.class
+                        );
+                    }
+
+                    public String singleMapVararg(Map<String, Object> params) {
+                        return /*~~(REVIEW[RestTemplate]: Single Map or array argument would bind to the wrong RestTemplate overload; review manually)~~>*/restTemplate.getForObject(
+                                baseUrl + "/api/v1/wallets/" + params,
+                                String.class
+                        );
+                    }
+
+                    public String singleArrayVararg(Object[] ids) {
+                        return /*~~(REVIEW[RestTemplate]: Single Map or array argument would bind to the wrong RestTemplate overload; review manually)~~>*/restTemplate.getForObject(
+                                baseUrl + "/api/v1/wallets/" + ids,
+                                String.class
+                        );
+                    }
+
+                    public String ternaryOptionalParam(String walletId, boolean active) {
+                        return /*~~(REVIEW[RestTemplate]: Conditional (ternary) expression in URL cannot be safely converted to a static URI template; review manually)~~>*/restTemplate.getForObject(
+                                baseUrl + "/api/v1/wallets/" + walletId + (active ? "?active=true" : ""),
+                                String.class
+                        );
+                    }
+
+                    public String reusedLocalUrl(String walletId) {
+                        String url = baseUrl + "/api/v1/wallets/" + walletId + "/balance";
+                        System.out.println(url);
+                        return /*~~(REVIEW[RestTemplate]: Local URL variable is reassigned or used multiple times; review manually)~~>*/restTemplate.getForObject(url, String.class);
+                    }
+
+                    public String mixedDynamicAndExistingVararg(String walletId, String itemId) {
+                        return /*~~(REVIEW[RestTemplate]: RestTemplate call mixes dynamic URL construction with existing URI variables; review manually)~~>*/restTemplate.getForObject(
+                                baseUrl + "/api/v1/wallets/" + walletId + "/{itemId}",
+                                String.class,
+                                itemId
+                        );
+                    }
+
+                    public String builderWithMapAndEncoded(String walletId) {
+                        String url1 = UriComponentsBuilder.fromUriString(baseUrl)
+                                .path("/api/v1/wallets/{walletId}")
+                                .buildAndExpand(Map.of("walletId", walletId))
+                                .toUriString();
+                        String url2 = UriComponentsBuilder.fromUriString(baseUrl)
+                                .path("/api/v1/wallets")
+                                .build(true)
+                                .toUriString();
+                        return /*~~(REVIEW[RestTemplate]: UriComponentsBuilder.buildAndExpand(Map) is not auto-migrated; review manually)~~>*/restTemplate.getForObject(url1, String.class)
+                                + /*~~(REVIEW[RestTemplate]: UriComponentsBuilder uses build(encoded) or unsupported arguments; migrate manually)~~>*/restTemplate.getForObject(url2, String.class);
+                    }
+
+                    public List<String> executeUriAndRequestEntityParameterized(URI uri, RequestEntity<Void> req) {
+                        /*~~(REVIEW[RestTemplate]: Pre-built URI/RequestEntity bypasses RestTemplate URI template metrics (recorded as uri="none"); migrate manually to a String URI template)~~>*/restTemplate.execute(uri, HttpMethod.GET, r -> {}, res -> null);
+                        return /*~~(REVIEW[RestTemplate]: Pre-built URI/RequestEntity bypasses RestTemplate URI template metrics (recorded as uri="none"); migrate manually to a String URI template)~~>*/restTemplate.exchange(req, new ParameterizedTypeReference<List<String>>() {}).getBody();
+                    }
+                }
+                """;
+
+        rewriteRun(
+                java(
+                        """
+                        import org.springframework.core.ParameterizedTypeReference;
+                        import org.springframework.http.HttpMethod;
+                        import org.springframework.http.RequestEntity;
+                        import org.springframework.web.client.RestTemplate;
+                        import org.springframework.web.util.UriComponentsBuilder;
+
+                        import java.net.URI;
+                        import java.util.List;
+                        import java.util.Locale;
+                        import java.util.Map;
+
+                        public class AdditionalUnsafeClient {
+                            private final RestTemplate restTemplate;
+                            private final String baseUrl;
+
+                            public AdditionalUnsafeClient(RestTemplate restTemplate, String baseUrl) {
+                                this.restTemplate = restTemplate;
+                                this.baseUrl = baseUrl;
+                            }
+
+                            public String localeFormat(String walletId) {
+                                return restTemplate.getForObject(
+                                        String.format(Locale.ROOT, "%s/api/v1/wallets/%s", baseUrl, walletId),
+                                        String.class
+                                );
+                            }
+
+                            public String concatFragment(String walletId) {
+                                return restTemplate.getForObject(
+                                        baseUrl + "/api/v1/wallets/" + walletId + "#top",
+                                        String.class
+                                );
+                            }
+
+                            public String nullLiteral(String walletId) {
+                                return restTemplate.getForObject(
+                                        baseUrl + "/api/v1/wallets/" + walletId + "?note=" + null,
+                                        String.class
+                                );
+                            }
+
+                            public String singleMapVararg(Map<String, Object> params) {
+                                return restTemplate.getForObject(
+                                        baseUrl + "/api/v1/wallets/" + params,
+                                        String.class
+                                );
+                            }
+
+                            public String singleArrayVararg(Object[] ids) {
+                                return restTemplate.getForObject(
+                                        baseUrl + "/api/v1/wallets/" + ids,
+                                        String.class
+                                );
+                            }
+
+                            public String ternaryOptionalParam(String walletId, boolean active) {
+                                return restTemplate.getForObject(
+                                        baseUrl + "/api/v1/wallets/" + walletId + (active ? "?active=true" : ""),
+                                        String.class
+                                );
+                            }
+
+                            public String reusedLocalUrl(String walletId) {
+                                String url = baseUrl + "/api/v1/wallets/" + walletId + "/balance";
+                                System.out.println(url);
+                                return restTemplate.getForObject(url, String.class);
+                            }
+
+                            public String mixedDynamicAndExistingVararg(String walletId, String itemId) {
+                                return restTemplate.getForObject(
+                                        baseUrl + "/api/v1/wallets/" + walletId + "/{itemId}",
+                                        String.class,
+                                        itemId
+                                );
+                            }
+
+                            public String builderWithMapAndEncoded(String walletId) {
+                                String url1 = UriComponentsBuilder.fromUriString(baseUrl)
+                                        .path("/api/v1/wallets/{walletId}")
+                                        .buildAndExpand(Map.of("walletId", walletId))
+                                        .toUriString();
+                                String url2 = UriComponentsBuilder.fromUriString(baseUrl)
+                                        .path("/api/v1/wallets")
+                                        .build(true)
+                                        .toUriString();
+                                return restTemplate.getForObject(url1, String.class)
+                                        + restTemplate.getForObject(url2, String.class);
+                            }
+
+                            public List<String> executeUriAndRequestEntityParameterized(URI uri, RequestEntity<Void> req) {
+                                restTemplate.execute(uri, HttpMethod.GET, r -> {}, res -> null);
+                                return restTemplate.exchange(req, new ParameterizedTypeReference<List<String>>() {}).getBody();
+                            }
+                        }
+                        """,
+                        expected
+                )
+        );
+
+        rewriteRun(java(expected));
+    }
 }

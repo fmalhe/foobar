@@ -189,6 +189,25 @@ public class UseRestTemplateUriTemplate extends Recipe {
             }
 
             AnalysisResult.AutoFix fix = (AnalysisResult.AutoFix) analysis;
+            for (Expression vararg : fix.varargExprs()) {
+                if (vararg instanceof J.Literal lit && lit.getType() == JavaType.Primitive.Null) {
+                    return ReviewMarkers.markForManualReview(
+                            mi,
+                            getCursor(),
+                            "Null literal in URL has different semantics in URI templates; review manually"
+                    );
+                }
+            }
+            if (fix.varargExprs().size() == 1) {
+                JavaType singleType = fix.varargExprs().get(0).getType();
+                if (singleType instanceof JavaType.Array || TypeUtils.isAssignableTo("java.util.Map", singleType)) {
+                    return ReviewMarkers.markForManualReview(
+                            mi,
+                            getCursor(),
+                            "Single Map or array argument would bind to the wrong RestTemplate overload; review manually"
+                    );
+                }
+            }
             J.MethodInvocation rewritten = applyAutoFix(mi, args, fix);
             if (resolution.removableVarDecl() != null && resolution.declaringBlockCursor() != null) {
                 resolution.declaringBlockCursor()
@@ -351,13 +370,17 @@ public class UseRestTemplateUriTemplate extends Recipe {
                                 "URL concatenation already contains '{' or '}'; review manually"
                         );
                     }
+                    if (s.indexOf('#') >= 0) {
+                        return new AnalysisResult.Unsafe(
+                                "URL contains fragment ('#'); review manually"
+                        );
+                    }
                     template.append(s);
                 } else {
                     hasDynamicPart = true;
-                    if (containsUnsafeConstructs(term)) {
-                        return new AnalysisResult.Unsafe(
-                                "URLEncoder.encode / UriUtils.encode in URL risks double-encoding with URI templates; migrate manually"
-                        );
+                    String unsafeReason = unsafeConstructReason(term);
+                    if (unsafeReason != null) {
+                        return new AnalysisResult.Unsafe(unsafeReason);
                     }
                     String preceding = template.toString();
                     if (!preceding.endsWith("/") && !preceding.endsWith("=")) {
@@ -392,6 +415,12 @@ public class UseRestTemplateUriTemplate extends Recipe {
             if (fmt.indexOf('{') >= 0 || fmt.indexOf('}') >= 0) {
                 return new AnalysisResult.Unsafe(
                         "Format pattern already contains '{' or '}'; review manually"
+                );
+            }
+
+            if (fmt.indexOf('#') >= 0) {
+                return new AnalysisResult.Unsafe(
+                        "URL contains fragment ('#'); review manually"
                 );
             }
 
@@ -752,16 +781,25 @@ public class UseRestTemplateUriTemplate extends Recipe {
         }
 
         private static boolean containsUnsafeConstructs(Expression expr) {
-            boolean[] found = {false};
+            return unsafeConstructReason(expr) != null;
+        }
+
+        private static String unsafeConstructReason(Expression expr) {
+            String[] reason = {null};
             new JavaIsoVisitor<Integer>() {
                 @Override
                 public J.Ternary visitTernary(J.Ternary ternary, Integer p) {
-                    found[0] = true;
+                    if (reason[0] == null) {
+                        reason[0] = "Conditional (ternary) expression in URL cannot be safely converted to a static URI template; review manually";
+                    }
                     return ternary;
                 }
 
                 @Override
                 public J.MethodInvocation visitMethodInvocation(J.MethodInvocation mi, Integer p) {
+                    if (reason[0] != null) {
+                        return mi;
+                    }
                     String name = mi.getSimpleName();
                     if (mi.getSelect() != null) {
                         JavaType selType = mi.getSelect().getType();
@@ -770,14 +808,14 @@ public class UseRestTemplateUriTemplate extends Recipe {
                                 || (mi.getSelect() instanceof J.Identifier id
                                 && ("URLEncoder".equals(id.getSimpleName()) || "UriUtils".equals(id.getSimpleName())));
                         if (isEncoderType && name.startsWith("encode")) {
-                            found[0] = true;
+                            reason[0] = "URLEncoder.encode / UriUtils.encode in URL risks double-encoding with URI templates; migrate manually";
                             return mi;
                         }
                     }
                     return super.visitMethodInvocation(mi, p);
                 }
             }.visit(expr, 0);
-            return found[0];
+            return reason[0];
         }
 
         private static void flattenAddition(Expression expr, List<Expression> out) {

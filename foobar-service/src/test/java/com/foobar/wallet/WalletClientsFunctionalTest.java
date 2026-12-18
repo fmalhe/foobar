@@ -144,6 +144,22 @@ class WalletClientsFunctionalTest {
         assertRecordedWithBody(events, RequestMethod.POST, "/api/v1/wallets/w-101/webhooks", "hooks.foobar.local");
     }
 
+    @Test
+    void encodesReservedCharactersSafelyInUriTemplates() {
+        statementClient.getMonthlyStatement("w-101", "2026-12", "A&B=C+100%");
+        transferClient.updateTransferNote("w-101", "tr-201", "web+app&v=2", new NoteRequest("ok"));
+        legacyAuditClient.searchAuditEvents("w-101", "fee=10%&tax+2", "APPROVED");
+
+        List<ServeEvent> events = wireMock.getAllServeEvents();
+        assertThat(events).hasSize(3);
+
+        // RestTemplate's DefaultUriBuilderFactory (RFC 3986) encodes '&', '=', and '%',
+        // while keeping '+' as a valid RFC 3986 query sub-delimiter.
+        assertRecorded(events, RequestMethod.GET, "/api/v1/wallets/w-101/statements?month=2026-12&label=A%26B%3DC+100%25");
+        assertRecordedWithBody(events, RequestMethod.PUT, "/api/v1/wallets/w-101/transfers/tr-201/note?channel=web+app%26v%3D2", "ok");
+        assertRecorded(events, RequestMethod.GET, "/api/v1/wallets/w-101/audit/search?q=fee%3D10%25%26tax+2&status=APPROVED");
+    }
+
     private static void assertRecorded(List<ServeEvent> events, RequestMethod method, String expectedUrl) {
         boolean matched = events.stream()
                 .anyMatch(e -> e.getRequest().getMethod().equals(method)
